@@ -242,6 +242,29 @@ Choices accept an option's id, label or value; quantities are `Map.of("value", 1
 `yyyy-MM-dd`. File, image, table and formula fields can't be written. A bad key or value fails that record with a
 message listing every problem; nothing is written for it.
 
+## Production tools, workers, social fund and living wage
+
+Besides farmers and facilities the same client pushes the production tools (`machines()`, `containers()`, `people()`, `tools()`, `transport()`)
+and the sustainability data (`workers()`, `socialFundDocuments()`, `revenues()`). Each is a `Resource` with `upsert`, `bulk` and `get`, and
+`client.syncer(Syncer.Kind.X, mapper)` gives `init`, `push` and `pushMany` like for farmers. You push the same flat map everywhere:
+`externalId` plus the fields (see the integration docs for the fields of each kind).
+
+```java
+var machines = client.<Map<String, Object>>syncer(Syncer.Kind.MACHINES, Mapper.<Map<String, Object>>builder()
+        .field("externalId", m -> m.get("id")).field("name", m -> m.get("title")).build());
+machines.init(machineRows);
+
+var workers = client.<Map<String, Object>>syncer(Syncer.Kind.WORKERS, Mapper.<Map<String, Object>>builder()
+        .field("externalId", m -> m.get("id")).field("fullName", m -> m.get("name")).build());
+workers.init(workerRows);
+
+// a file stored on the platform: ask for a slot, then send the bytes to its uploadUrl
+var slot = client.containers().fileSlot("ibc-07", "technical-file");
+```
+
+Workers, social fund and living wage live on the sustainability api (`Builder.sustainabilityUrl`, default: the base url with `/v2/core`
+swapped for `/v2/sustainability`). Only farmers and facilities can be removed with `syncer.remove`; nothing else is deleted through the API.
+
 ## Delegated accounts
 
 If other accounts have delegated to the key's account, the same key can act on them: create their farmers and
@@ -286,7 +309,7 @@ client.transactions().upsert(Map.of(
 ```
 `data` is the form by field name; `batches.schema(...)` / `transactions.schema(...)` list the names and choices. A
 purchase from a farmer creates the batch and the transaction together; a transfer names the supplier's batches by the id you
-gave them. Parties, batches and quantities of an existing transaction do not change; name, date, progress, prices and
+gave them. A transfer can name `receivingfacilityexternalids` (your facility ids): the facilities that received the goods, used as the point of a batch that was bought but never processed. Parties, batches and quantities of an existing transaction do not change; name, date, progress, prices and
 `data` do. Read with `get` (the full record), `list` (a page, by element) and `data` (what the form holds, by field name). Not covered yet: deleting. See the api guide for every field.
 
 ## Errors

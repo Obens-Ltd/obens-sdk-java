@@ -112,7 +112,7 @@ class TraceTest {
                 "date", "2026-02-01", "collected", Map.of("name", "Olives", "quantity", Map.of("value", 100, "unit", "KG"),
                         "facilityExternalIds", List.of("orchard-1"))));
         client.transactions().upsert(Map.of("externalId", "tr-1", "elementId", "e1", "clientExternalId", "buyer-1",
-                "supplierId", "a1", "batches", List.of()));
+                "supplierId", "a1", "batches", List.of(), "receivingFacilityExternalIds", List.of("orchard-1")));
         var purchase = puts().get(0).body();
         var transfer = puts().get(1).body();
         assertEquals("sa-1", purchase.get("subActorId"));
@@ -120,6 +120,8 @@ class TraceTest {
         assertEquals(List.of("fa-1"), ((Map<String, Object>) purchase.get("collected")).get("facilityIds"));
         assertEquals("ac-9", transfer.get("clientId"));
         assertEquals("a1", transfer.get("supplierId"));
+        assertEquals(List.of("fa-1"), transfer.get("receivingFacilityIds"));
+        assertFalse(transfer.containsKey("receivingFacilityExternalIds"));
     }
 
     @Test

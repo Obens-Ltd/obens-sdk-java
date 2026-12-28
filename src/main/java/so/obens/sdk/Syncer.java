@@ -17,7 +17,7 @@ import java.util.function.Function;
  * The mapper must return the push body including {@code externalId}.
  */
 public final class Syncer<R> {
-    public enum Kind {SUB_ACTORS, FACILITIES}
+    public enum Kind {SUB_ACTORS, FACILITIES, MACHINES, CONTAINERS, PEOPLE, TOOLS, TRANSPORT, WORKERS, SOCIAL_FUND_DOCUMENTS, REVENUES}
 
     private final Resource resource;
     private final Kind kind;
@@ -59,7 +59,10 @@ public final class Syncer<R> {
         return report;
     }
 
+    /** Only farmers and facilities can be removed through the API (a soft delete); the other kinds are never deleted. */
     public SyncResult remove(R record) {
+        if (kind != Kind.SUB_ACTORS && kind != Kind.FACILITIES)
+            throw new UnsupportedOperationException(kind + " records cannot be removed through the API");
         var push = new java.util.LinkedHashMap<>(mapped(record));
         if (kind == Kind.FACILITIES) push.put("deleted", true);
         else push.put("status", "DELETED");

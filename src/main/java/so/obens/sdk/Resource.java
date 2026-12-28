@@ -8,16 +8,27 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** Farmers or facilities. A push is a map: build it with a {@link Mapper} or by hand. */
+/**
+ * One kind of record: farmers, facilities, the production tools, workers, social fund documents or living wage
+ * revenues. A push is a map: build it with a {@link Mapper} or by hand. For the sustainability kinds (workers, social
+ * fund, living wage) you push the same flat map; the platform's bulk format nests the fields, which is done here.
+ */
 public final class Resource {
     public static final int MAX_BULK = 500;
 
     private final Http http;
     private final String path;
+    // set for the sustainability kinds: the name the fields are nested under in a bulk item
+    private final String bodyField;
 
     Resource(Http http, String path) {
+        this(http, path, null);
+    }
+
+    Resource(Http http, String path, String bodyField) {
         this.http = http;
         this.path = path;
+        this.bodyField = bodyField;
     }
 
     /** Creates the record the first time {@code externalId} is seen, updates it afterwards. Safe to repeat. */
@@ -25,7 +36,12 @@ public final class Resource {
         var externalId = push.get("externalId");
         if (externalId == null || externalId.toString().isBlank())
             throw new IllegalArgumentException("externalId is required");
-        return http.request("PUT", path + "/" + encode(externalId.toString()), push, new TypeReference<>() {
+        Map<String, Object> body = push;
+        if (bodyField != null) {
+            body = new java.util.LinkedHashMap<>(push);
+            body.remove("externalId"); // the id is in the path
+        }
+        return http.request("PUT", path + "/" + encode(externalId.toString()), body, new TypeReference<>() {
         });
     }
 
@@ -38,12 +54,35 @@ public final class Resource {
         var size = Math.min(chunkSize, MAX_BULK);
         var results = new ArrayList<SyncResult>();
         for (int i = 0; i < items.size(); i += size) {
-            List<SyncResult> part = http.request("POST", path + "/bulk",
-                    Map.of("items", items.subList(i, Math.min(i + size, items.size()))), new TypeReference<>() {
-                    });
+            var slice = items.subList(i, Math.min(i + size, items.size()));
+            List<Map<String, Object>> sent = bodyField == null ? slice : slice.stream().map(this::nested).toList();
+            List<SyncResult> part = http.request("POST", path + "/bulk", Map.of("items", sent), new TypeReference<>() {
+            });
             results.addAll(part);
         }
         return results;
+    }
+
+    private Map<String, Object> nested(Map<String, Object> item) {
+        var body = new java.util.LinkedHashMap<>(item);
+        var externalId = body.remove("externalId");
+        var out = new java.util.LinkedHashMap<String, Object>();
+        out.put("externalId", externalId);
+        out.put(bodyField, body);
+        return out;
+    }
+
+    /**
+     * Where to upload a file of a record that has files (a machine's {@code image}; a container's {@code image},
+     * {@code technical-file}, {@code certificate}, {@code migration-test}; a tool's {@code image}, {@code technical-file},
+     * {@code certificate}): {@code attachmentId}, {@code uploadUrl}, {@code downloadUrl}. POST the file (multipart,
+     * part {@code file}) to {@code uploadUrl}. For a file that already lives at an address, set the record's
+     * {@code imageUrl} (and the like) in the push instead.
+     */
+    public Map<String, Object> fileSlot(String externalId, String slot) {
+        if (bodyField != null) throw new IllegalStateException("this kind has no files");
+        return http.request("POST", path + "/" + encode(externalId) + "/files/" + encode(slot), null, new TypeReference<>() {
+        });
     }
 
     public Map<String, Object> get(String externalId) {
