@@ -23,7 +23,7 @@ jobs:
       - name: check out build with helpers
         uses: actions/checkout@v4
         with:
-          repository: Obens-Ltd/${{ vars.BUILD_HELPERS_REPO }}
+          repository: Obens-Ltd/build-scripts
           path: build-helpers
           token: ${{ secrets.READ_TOKEN }}
       - name: Deploy
