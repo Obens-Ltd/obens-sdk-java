@@ -9,6 +9,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
@@ -89,6 +90,48 @@ final class Http {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new ObensException("Interrupted: " + method + " " + path, e);
+        }
+    }
+
+    /**
+     * Sends bytes to an upload address the platform handed out (multipart, part {@code file}). The address is the file
+     * storage's own and signed, so no api key goes with it.
+     */
+    void upload(String uploadUrl, String fileName, byte[] bytes) {
+        var boundary = "obens-" + java.util.UUID.randomUUID();
+        var head = ("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\""
+                + fileName.replace("\"", "") + "\"\r\nContent-Type: application/octet-stream\r\n\r\n").getBytes(StandardCharsets.UTF_8);
+        var tail = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
+        var body = new byte[head.length + bytes.length + tail.length];
+        System.arraycopy(head, 0, body, 0, head.length);
+        System.arraycopy(bytes, 0, body, head.length, bytes.length);
+        System.arraycopy(tail, 0, body, head.length + bytes.length, tail.length);
+        try {
+            for (int attempt = 0; ; attempt++) {
+                var request = HttpRequest.newBuilder(URI.create(uploadUrl)).timeout(timeout)
+                        .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
+                HttpResponse<String> response;
+                try {
+                    response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                } catch (IOException e) {
+                    if (attempt >= maxRetries) throw e;
+                    sleep(delay(attempt, null));
+                    continue;
+                }
+                var status = response.statusCode();
+                if (status >= 200 && status < 300) return;
+                if (RETRYABLE.contains(status) && attempt < maxRetries) {
+                    sleep(delay(attempt, null));
+                    continue;
+                }
+                throw new ObensApiException(status, response.body(), "POST", "upload " + fileName);
+            }
+        } catch (IOException e) {
+            throw new ObensException("Upload failed: " + fileName, e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ObensException("Interrupted: upload " + fileName, e);
         }
     }
 

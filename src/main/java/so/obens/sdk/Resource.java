@@ -31,11 +31,70 @@ public final class Resource {
         this.bodyField = bodyField;
     }
 
-    /** Creates the record the first time {@code externalId} is seen, updates it afterwards. Safe to repeat. */
+    /**
+     * Creates the record the first time {@code externalId} is seen, updates it afterwards. Safe to repeat. A farmer's
+     * {@code data} may hold files ({@link FileSource}, or a list of them) next to plain links: the farmer is pushed first,
+     * then each file is uploaded to the place the platform hands out, then the links are written into the fields.
+     */
     public SyncResult upsert(Map<String, Object> push) {
         var externalId = push.get("externalId");
         if (externalId == null || externalId.toString().isBlank())
             throw new IllegalArgumentException("externalId is required");
+        var files = fileFields(push);
+        if (files.isEmpty()) return put(push);
+        var plain = new java.util.LinkedHashMap<>(push);
+        var plainData = new java.util.LinkedHashMap<>(data(push));
+        files.keySet().forEach(plainData::remove);
+        if (plainData.isEmpty()) plain.remove("data"); else plain.put("data", plainData);
+        var first = put(plain);
+        var links = new java.util.LinkedHashMap<String, Object>();
+        files.forEach((field, value) -> links.put(field, upload(externalId.toString(), field, value)));
+        var second = put(Map.of("externalId", externalId.toString(), "data", links));
+        return new SyncResult(first.externalId(), second.id() != null ? second.id() : first.id(), first.outcome(), null);
+    }
+
+    private boolean takesFiles() {
+        return bodyField == null && path.endsWith("/sub-actors");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> data(Map<String, Object> push) {
+        return push.get("data") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
+    }
+
+    private static boolean isFile(Object value) {
+        return value instanceof FileSource
+                || (value instanceof java.util.Collection<?> list && list.stream().anyMatch(FileSource.class::isInstance));
+    }
+
+    /** The fields of {@code data} that hold a file to upload, in order. */
+    private Map<String, Object> fileFields(Map<String, Object> push) {
+        var out = new java.util.LinkedHashMap<String, Object>();
+        if (takesFiles()) data(push).forEach((field, value) -> {
+            if (isFile(value)) out.put(field, value);
+        });
+        return out;
+    }
+
+    /** Uploads what is a file in {@code value} (one, or a list mixing files and links) and returns it as links. */
+    private Object upload(String externalId, String field, Object value) {
+        if (value instanceof FileSource file) return uploaded(externalId, field, file);
+        var out = new ArrayList<Object>();
+        for (var item : (java.util.Collection<?>) value)
+            out.add(item instanceof FileSource file ? uploaded(externalId, field, file) : item);
+        return out;
+    }
+
+    private Map<String, Object> uploaded(String externalId, String field, FileSource file) {
+        Map<String, Object> slot = http.request("POST", path + "/" + encode(externalId) + "/files/" + encode(field)
+                + "?name=" + encode(file.name()), null, new TypeReference<>() {
+        });
+        http.upload(slot.get("uploadUrl").toString(), file.name(), file.bytes());
+        return Map.of("url", slot.get("downloadUrl"), "name", file.name());
+    }
+
+    private SyncResult put(Map<String, Object> push) {
+        var externalId = push.get("externalId");
         Map<String, Object> body = push;
         if (bodyField != null) {
             body = new java.util.LinkedHashMap<>(push);
@@ -53,6 +112,27 @@ public final class Resource {
     public List<SyncResult> bulk(List<Map<String, Object>> items, int chunkSize) {
         var size = Math.min(chunkSize, MAX_BULK);
         var results = new ArrayList<SyncResult>();
+        if (takesFiles() && items.stream().anyMatch(i -> !fileFields(i).isEmpty())) {
+            // a farmer with files needs the upload steps, so it goes one by one; the others still go in bulk, all in order
+            var run = new ArrayList<Map<String, Object>>();
+            for (var item : items) {
+                if (fileFields(item).isEmpty()) {
+                    run.add(item);
+                    continue;
+                }
+                if (!run.isEmpty()) {
+                    results.addAll(bulk(run, chunkSize));
+                    run.clear();
+                }
+                try {
+                    results.add(upsert(item));
+                } catch (ObensApiException | ObensException e) {
+                    results.add(new SyncResult(String.valueOf(item.get("externalId")), null, SyncResult.Outcome.FAILED, e.getMessage()));
+                }
+            }
+            if (!run.isEmpty()) results.addAll(bulk(run, chunkSize));
+            return results;
+        }
         for (int i = 0; i < items.size(); i += size) {
             var slice = items.subList(i, Math.min(i + size, items.size()));
             List<Map<String, Object>> sent = bodyField == null ? slice : slice.stream().map(this::nested).toList();
