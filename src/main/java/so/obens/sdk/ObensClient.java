@@ -206,6 +206,7 @@ public final class ObensClient {
             case WORKERS -> workers;
             case SOCIAL_FUND_DOCUMENTS -> socialFundDocuments;
             case REVENUES -> revenues;
+            case TRANSACTIONS -> transactions;
         };
         return new Syncer<>(resource, kind, mapper, chunkSize, onProgress);
     }

@@ -17,15 +17,22 @@ import java.util.function.Function;
  * The mapper must return the push body including {@code externalId}.
  */
 public final class Syncer<R> {
-    public enum Kind {SUB_ACTORS, FACILITIES, MACHINES, CONTAINERS, PEOPLE, TOOLS, TRANSPORT, WORKERS, SOCIAL_FUND_DOCUMENTS, REVENUES}
+    public enum Kind {SUB_ACTORS, FACILITIES, MACHINES, CONTAINERS, PEOPLE, TOOLS, TRANSPORT, WORKERS, SOCIAL_FUND_DOCUMENTS, REVENUES, TRANSACTIONS}
 
-    private final Resource resource;
+    /** What a syncer pushes to: a farmer-side {@link Resource} or the trace api's {@link TraceResource}. */
+    interface Pusher {
+        SyncResult upsert(Map<String, Object> push);
+
+        List<SyncResult> bulk(List<Map<String, Object>> items, int chunkSize);
+    }
+
+    private final Pusher resource;
     private final Kind kind;
     private final Function<R, Map<String, Object>> mapper;
     private final int chunkSize;
     private final Consumer<SyncReport> onProgress;
 
-    Syncer(Resource resource, Kind kind, Function<R, Map<String, Object>> mapper, int chunkSize, Consumer<SyncReport> onProgress) {
+    Syncer(Pusher resource, Kind kind, Function<R, Map<String, Object>> mapper, int chunkSize, Consumer<SyncReport> onProgress) {
         this.resource = resource;
         this.kind = kind;
         this.mapper = mapper;
@@ -59,7 +66,7 @@ public final class Syncer<R> {
         return report;
     }
 
-    /** Only farmers and facilities can be removed through the API (a soft delete); the other kinds are never deleted. */
+    /** Only farmers and facilities can be removed through the API (a soft delete); the other kinds (purchases included) are never deleted. */
     public SyncResult remove(R record) {
         if (kind != Kind.SUB_ACTORS && kind != Kind.FACILITIES)
             throw new UnsupportedOperationException(kind + " records cannot be removed through the API");

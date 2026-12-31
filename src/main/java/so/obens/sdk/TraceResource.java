@@ -14,10 +14,10 @@ import static so.obens.sdk.Resource.encode;
  * Batches or transactions, which live in the trace api (a second base url, the workspace id as a header). A push is a
  * map: build it with a {@link Mapper} or by hand.
  */
-public class TraceResource {
+public class TraceResource implements Syncer.Pusher {
     final Http http;
     final String path;
-    private final UnaryOperator<Map<String, Object>> resolver;
+    final UnaryOperator<Map<String, Object>> resolver;
 
     TraceResource(Http http, String path, UnaryOperator<Map<String, Object>> resolver) {
         this.http = http;
@@ -46,6 +46,11 @@ public class TraceResource {
             if (pairs[i + 1] != null && !pairs[i + 1].toString().isBlank())
                 parts.add(pairs[i] + "=" + encode(pairs[i + 1].toString()));
         return parts.isEmpty() ? "" : "?" + String.join("&", parts);
+    }
+
+    @Override
+    public List<SyncResult> bulk(List<Map<String, Object>> items, int chunkSize) {
+        return bulk(items);
     }
 
     /** Upserts many, one after the other (each creation is a heavy write). One result per item; a failure does not stop the rest. */
@@ -108,6 +113,54 @@ public class TraceResource {
     public static final class Transactions extends TraceResource {
         Transactions(Http http, UnaryOperator<Map<String, Object>> resolver) {
             super(http, "/integration/transactions", resolver);
+        }
+
+        /**
+         * As {@link TraceResource#upsert}, and a purchase's {@code collected.data} may hold files ({@link FileSource}) for the
+         * form's file fields: the purchase is pushed first (its batch makes the fields' upload addresses), each file is
+         * uploaded to its field's own address, then the stored files are written into the fields with a second push.
+         * One file per field.
+         */
+        @Override
+        @SuppressWarnings("unchecked")
+        public SyncResult upsert(Map<String, Object> push) {
+            if (!(push.get("collected") instanceof Map<?, ?> collected) || !(collected.get("data") instanceof Map<?, ?> data)
+                    || data.values().stream().noneMatch(FileSource.class::isInstance))
+                return super.upsert(push);
+            var files = new LinkedHashMap<String, FileSource>();
+            var plain = new LinkedHashMap<String, Object>();
+            ((Map<String, Object>) data).forEach((field, value) -> {
+                if (value instanceof FileSource file) files.put(field, file);
+                else plain.put(field, value);
+            });
+            var first = new LinkedHashMap<>(push);
+            var withoutFiles = new LinkedHashMap<>((Map<String, Object>) collected);
+            withoutFiles.put("data", plain);
+            first.put("collected", withoutFiles);
+            var result = super.upsert(first);
+
+            var owner = resolver.apply(push).get("subActorId");
+            var links = new LinkedHashMap<String, Object>();
+            files.forEach((field, file) -> {
+                Map<String, Object> slot = http.request("POST", "/integration/batches/" + encode(push.get("externalId").toString())
+                        + "/files/" + encode(field) + (owner == null ? "" : "?owner-id=" + encode(owner.toString())), null,
+                        new TypeReference<>() {
+                        });
+                var stored = http.upload(slot.get("uploadUrl").toString(), file.name(), file.bytes());
+                try {
+                    var answer = http.json.readTree(stored);
+                    links.put(field, Map.of("downloadUrl", answer.path("secureUrl").asText(), "name", file.name(),
+                            "type", answer.path("mimeType").asText("application/octet-stream")));
+                } catch (java.io.IOException e) {
+                    throw new ObensException("The file storage's answer was not understood: " + file.name(), e);
+                }
+            });
+            var second = new LinkedHashMap<String, Object>();
+            for (var key : List.of("externalId", "elementId", "subActorExternalId", "subActorId"))
+                if (push.containsKey(key)) second.put(key, push.get(key));
+            second.put("collected", Map.of("data", links));
+            super.upsert(second);
+            return result;
         }
 
         public Map<String, Object> get(String externalId) {

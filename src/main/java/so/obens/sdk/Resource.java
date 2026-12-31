@@ -13,7 +13,7 @@ import java.util.Map;
  * revenues. A push is a map: build it with a {@link Mapper} or by hand. For the sustainability kinds (workers, social
  * fund, living wage) you push the same flat map; the platform's bulk format nests the fields, which is done here.
  */
-public final class Resource {
+public final class Resource implements Syncer.Pusher {
     public static final int MAX_BULK = 500;
 
     private final Http http;
@@ -109,6 +109,7 @@ public final class Resource {
         return bulk(items, MAX_BULK);
     }
 
+    @Override
     public List<SyncResult> bulk(List<Map<String, Object>> items, int chunkSize) {
         var size = Math.min(chunkSize, MAX_BULK);
         var results = new ArrayList<SyncResult>();

@@ -95,9 +95,9 @@ final class Http {
 
     /**
      * Sends bytes to an upload address the platform handed out (multipart, part {@code file}). The address is the file
-     * storage's own and signed, so no api key goes with it.
+     * storage's own and signed, so no api key goes with it. Returns the storage's answer (the stored file, as json).
      */
-    void upload(String uploadUrl, String fileName, byte[] bytes) {
+    String upload(String uploadUrl, String fileName, byte[] bytes) {
         var boundary = "obens-" + java.util.UUID.randomUUID();
         var head = ("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\""
                 + fileName.replace("\"", "") + "\"\r\nContent-Type: application/octet-stream\r\n\r\n").getBytes(StandardCharsets.UTF_8);
@@ -120,7 +120,7 @@ final class Http {
                     continue;
                 }
                 var status = response.statusCode();
-                if (status >= 200 && status < 300) return;
+                if (status >= 200 && status < 300) return response.body();
                 if (RETRYABLE.contains(status) && attempt < maxRetries) {
                     sleep(delay(attempt, null));
                     continue;
