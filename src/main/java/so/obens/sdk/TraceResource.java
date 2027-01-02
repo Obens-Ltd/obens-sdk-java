@@ -73,6 +73,44 @@ public class TraceResource implements Syncer.Pusher {
             super(http, "/integration/batches", resolver);
         }
 
+        /**
+         * As {@link TraceResource#upsert}, and {@code data} may hold files ({@link FileSource}) for the form's file fields: the
+         * batch is pushed first (it makes the fields' upload addresses), each file is uploaded to its field's own address,
+         * then the stored files are written into the fields with a second push. One file per field.
+         */
+        @Override
+        @SuppressWarnings("unchecked")
+        public SyncResult upsert(Map<String, Object> push) {
+            if (!(push.get("data") instanceof Map<?, ?> data) || data.values().stream().noneMatch(FileSource.class::isInstance))
+                return super.upsert(push);
+            var files = new LinkedHashMap<String, FileSource>();
+            var plain = new LinkedHashMap<String, Object>();
+            ((Map<String, Object>) data).forEach((field, value) -> {
+                if (value instanceof FileSource file) files.put(field, file);
+                else plain.put(field, value);
+            });
+            var first = new LinkedHashMap<>(push);
+            first.put("data", plain);
+            var result = super.upsert(first);
+
+            var links = new LinkedHashMap<String, Object>();
+            files.forEach((field, file) -> {
+                Map<String, Object> slot = http.request("POST", path + "/" + encode(push.get("externalId").toString())
+                        + "/files/" + encode(field), null, new TypeReference<>() {
+                });
+                var stored = http.upload(slot.get("uploadUrl").toString(), file.name(), file.bytes());
+                try {
+                    var answer = http.json.readTree(stored);
+                    links.put(field, Map.of("downloadUrl", answer.path("secureUrl").asText(), "name", file.name(),
+                            "type", answer.path("mimeType").asText("application/octet-stream")));
+                } catch (java.io.IOException e) {
+                    throw new ObensException("The file storage's answer was not understood: " + file.name(), e);
+                }
+            });
+            super.upsert(Map.of("externalId", push.get("externalId"), "data", links));
+            return result;
+        }
+
         public Map<String, Object> get(String externalId) {
             return get(externalId, null);
         }

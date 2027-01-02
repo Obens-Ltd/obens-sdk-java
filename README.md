@@ -312,6 +312,21 @@ purchase from a farmer creates the batch and the transaction together; a transfe
 gave them. A transfer can name `receivingfacilityexternalids` (your facility ids): the facilities that received the goods, used as the point of a batch that was bought but never processed. Parties, batches and quantities of an existing transaction do not change; name, date, progress, prices and
 `data` do. Read with `get` (the full record), `list` (a page, by element) and `data` (what the form holds, by field name). Not covered yet: deleting. See the api guide for every field.
 
+A purchase can also fill the batch's own form: `collected.data` (by field name or `staticId`, with `collected.productionMethodId` on
+creation). A file field takes a `FileSource`: the SDK pushes the purchase, uploads each file to the field's own address
+(`POST /integration/batches/{externalId}/files/{field}?owner-id=` hands it out, signed), then pushes again with the stored links. One file
+per field. `client.syncer(Syncer.Kind.TRANSACTIONS, mapper)` loads and replays purchases like any other kind.
+
+```java
+client.transactions().upsert(Map.of(
+        "externalId", "collect-8841", "elementId", elementId, "subActorExternalId", "farmer-42", "date", "2026-11-03",
+        "collected", Map.of("name", "Olives", "quantity", Map.of("value", 300, "unit", "KG"), "productionMethodId", methodId,
+                "data", Map.of("Harvest year", "2026-01-01", "Receipt", FileSource.of("receipt.pdf", bytes)))));
+```
+
+A batch's `data` takes files the same way: `client.batches().upsert(Map.of("externalId", "b-1", "data", Map.of("Receipt", FileSource.of("receipt.pdf", bytes))))` pushes
+the batch, uploads each file to its field's address and writes the links (one file per field).
+
 ## Errors
 
 A non-2xx answer throws `ObensApiException` (`status()`, `body()`); `401` = missing, wrong, revoked or expired key.

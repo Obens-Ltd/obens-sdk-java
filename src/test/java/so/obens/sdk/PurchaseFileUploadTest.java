@@ -104,4 +104,24 @@ class PurchaseFileUploadTest {
         assertEquals(2, puts.size());
         assertTrue(uploaded.get(0).contains("PDFBYTES"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aFileInABatchsDataIsUploadedToItsFieldAndWrittenWithASecondPush() {
+        var client = ObensClient.builder(url, "obk_good").traceUrl(url).retryDelay(java.time.Duration.ofMillis(1)).build();
+        var push = new LinkedHashMap<String, Object>();
+        push.put("externalId", "b-1");
+        push.put("elementId", "el");
+        push.put("name", "Lot");
+        push.put("data", new LinkedHashMap<>(Map.of("Year", "2024", "Receipt", FileSource.of("receipt.pdf", "PDFBYTES".getBytes()))));
+
+        client.batches().upsert(push);
+
+        assertEquals(Map.of("Year", "2024"), puts.get(0).get("data"));
+        assertTrue(calls.contains("POST /integration/batches/b-1/files/Receipt"));
+        assertTrue(uploaded.get(0).contains("PDFBYTES"));
+        var link = (Map<String, Object>) ((Map<String, Object>) puts.get(1).get("data")).get("Receipt");
+        assertEquals("https://cdn.test/f1", link.get("downloadUrl"));
+        assertEquals("receipt.pdf", link.get("name"));
+    }
 }
